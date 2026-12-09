@@ -1,0 +1,42 @@
+name: Threads → Telegram (корпоративные подарки)
+
+on:
+  schedule:
+    # Каждые 3 часа: 08, 11, 14, 17, 20, 23 по Алматы (UTC+5)
+    - cron: "17 3,6,9,12,15,18 * * *"
+  workflow_dispatch: {}   # кнопка «Run workflow» для ручного запуска
+
+permissions:
+  contents: write
+
+concurrency:
+  group: threads-monitor
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Поиск и отправка
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bot.py
+
+      - name: Запомнить отправленные посты
+        run: |
+          git config user.name "threads-bot"
+          git config user.email "threads-bot@users.noreply.github.com"
+          git add state/seen.json
+          git diff --cached --quiet || git commit -m "update seen posts"
+          git push
