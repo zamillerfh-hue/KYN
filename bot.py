@@ -41,6 +41,7 @@ CORP = rx(config.CORPORATE_WORDS)
 BUYER = rx(config.BUYER_WORDS)
 SELLER = rx(config.SELLER_WORDS)
 ALMATY = rx(config.ALMATY_WORDS)
+JUNK = rx(config.JUNK_WORDS)
 OTHER_CITY = rx(config.OTHER_CITY_WORDS)
 
 
@@ -113,7 +114,16 @@ def classify(post):
     text = (post.get("text") or "").strip()
     if not text or post.get("isReply") or post.get("isRepost"):
         return None
-    if not GIFT.search(text) or not CORP.search(text):
+    if JUNK.search(text):
+        return None
+    # «подарок» и «кому» должны стоять рядом
+    near = False
+    for g in GIFT.finditer(text):
+        lo, hi = max(0, g.start() - config.PROXIMITY_CHARS), g.end() + config.PROXIMITY_CHARS
+        if CORP.search(text[lo:hi]):
+            near = True
+            break
+    if not near:
         return None
 
     buyer = len(BUYER.findall(text))
