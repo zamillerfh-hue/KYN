@@ -36,8 +36,10 @@ def rx(pattern):
     return re.compile(pattern, re.IGNORECASE | re.UNICODE)
 
 
-GIFT = rx(config.GIFT_WORDS)
-CORP = rx(config.CORPORATE_WORDS)
+CATS = [
+    dict(c, topic_rx=rx(c["topic"]), near_rx=rx(c["near"]) if c.get("near") else None)
+    for c in config.CATEGORIES
+]
 BUYER = rx(config.BUYER_WORDS)
 SELLER = rx(config.SELLER_WORDS)
 ALMATY = rx(config.ALMATY_WORDS)
@@ -72,12 +74,13 @@ def fetch_posts(apify_token):
         "mode": "search",
         "keywords": config.SEARCH_KEYWORDS,
         "searchTypes": ["top", "recent", "tags"],
-        "expandQueries": True,
+        "expandQueries": config.EXPAND_QUERIES,
         "maxPosts": config.MAX_POSTS_PER_KEYWORD,
         "lastDays": config.LAST_DAYS,
         "includeViews": False,
         "includeProfile": False,
-        "concurrency": 6,
+        "filterKeywords": config.PREFILTER_WORDS,
+        "concurrency": 8,
         "maxItems": 2000,
     }
     # Запускаем поиск и ждём, пока он закончится (обычно 2–8 минут)
@@ -86,7 +89,7 @@ def fetch_posts(apify_token):
     r = requests.post(f"{api}/acts/{ACTOR}/runs", params=auth, json=payload, timeout=60)
     r.raise_for_status()
     run = r.json()["data"]
-    deadline = time.time() + 15 * 60
+    deadline = time.time() + 22 * 60
     while run["status"] in ("READY", "RUNNING") and time.time() < deadline:
         time.sleep(15)
         run = requests.get(
@@ -109,21 +112,28 @@ def fetch_posts(apify_token):
 # ---------------------------------------------------------------------------
 # Классификация поста
 # ---------------------------------------------------------------------------
+def match_category(text):
+    """Первая категория, чьи слова есть в тексте (и стоят рядом, если задано near)."""
+    for c in CATS:
+        for m in c["topic_rx"].finditer(text):
+            if c["near_rx"] is None:
+                return c
+            lo = max(0, m.start() - config.PROXIMITY_CHARS)
+            hi = m.end() + config.PROXIMITY_CHARS
+            if c["near_rx"].search(text[lo:hi]):
+                return c
+    return None
+
+
 def classify(post):
-    """Возвращает 'almaty', 'unknown' или None (не подходит)."""
+    """Возвращает (город, категория) или None. Город: 'almaty' или 'unknown'."""
     text = (post.get("text") or "").strip()
     if not text or post.get("isReply") or post.get("isRepost"):
         return None
     if JUNK.search(text):
         return None
-    # «подарок» и «кому» должны стоять рядом
-    near = False
-    for g in GIFT.finditer(text):
-        lo, hi = max(0, g.start() - config.PROXIMITY_CHARS), g.end() + config.PROXIMITY_CHARS
-        if CORP.search(text[lo:hi]):
-            near = True
-            break
-    if not near:
+    cat = match_category(text)
+    if not cat:
         return None
 
     buyer = len(BUYER.findall(text))
@@ -138,10 +148,12 @@ def classify(post):
     loc = json.dumps(post.get("location") or "", ensure_ascii=False)
     where = text + " " + loc
     if ALMATY.search(where):
-        return "almaty"
+        return ("almaty", cat)
     if OTHER_CITY.search(where):
         return None
-    return None if config.ONLY_EXPLICIT_ALMATY else "unknown"
+    if cat["almaty_only"] or config.ONLY_EXPLICIT_ALMATY:
+        return None
+    return ("unknown", cat)
 
 
 def post_id(post):
@@ -151,8 +163,9 @@ def post_id(post):
 # ---------------------------------------------------------------------------
 # Telegram
 # ---------------------------------------------------------------------------
-def format_message(post, kind):
-    head = "🔥 <b>Алматы</b>" if kind == "almaty" else "❔ <b>Город не указан</b>"
+def format_message(post, kind, cat):
+    city = "🔥 Алматы" if kind == "almaty" else "❔ город не указан"
+    head = f"{cat['emoji']} <b>{html.escape(cat['name'])}</b> · {city}"
     user = post.get("username") or "?"
     created = post.get("createdAt") or post.get("timestamp")
     when = ""
@@ -170,7 +183,7 @@ def format_message(post, kind):
         text = text[:600].rstrip() + "…"
     url = (post.get("url") or "").replace("threads.net", "threads.com")
     return (
-        f"{head} · корпоративные подарки\n"
+        f"{head}\n"
         f"👤 <a href=\"https://www.threads.com/@{html.escape(user)}\">@{html.escape(user)}</a>"
         f"{' · ' + when if when else ''}\n\n"
         f"{html.escape(text)}\n\n"
@@ -232,18 +245,18 @@ def run_once(dry_run=False):
         pid = post_id(p)
         if pid in seen_set:
             continue
-        kind = classify(p)
+        res = classify(p)
         seen_set.add(pid)
         seen.append(pid)  # запоминаем и неподходящие, чтобы не проверять заново
-        if kind:
-            found.append((kind, p))
+        if res:
+            found.append((res[0], res[1], p))
 
     # Сначала Алматы, потом остальные; внутри — от старых к новым
-    found.sort(key=lambda x: (x[0] != "almaty", str(x[1].get("createdAt") or "")))
+    found.sort(key=lambda x: (x[0] != "almaty", str(x[2].get("createdAt") or "")))
     print(f"Подходящих новых постов: {len(found)}")
 
-    for kind, p in found:
-        msg = format_message(p, kind)
+    for kind, cat, p in found:
+        msg = format_message(p, kind, cat)
         if dry_run:
             print("-" * 60)
             print(msg)

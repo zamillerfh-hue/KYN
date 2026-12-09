@@ -2,8 +2,8 @@ name: Threads → Telegram (корпоративные подарки)
 
 on:
   schedule:
-    # Каждые 3 часа: 08, 11, 14, 17, 20, 23 по Алматы (UTC+5)
-    - cron: "17 3,6,9,12,15,18 * * *"
+    # 4 раза в день: 10, 14, 18, 22 по Алматы (UTC+5)
+    - cron: "17 5,9,13,17 * * *"
   workflow_dispatch: {}   # кнопка «Run workflow» для ручного запуска
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
