@@ -103,7 +103,7 @@ CATEGORIES = [
         ],
         "topic": r"впечатлен|сертификат|что подарить|что можно подарить|идеи подар|необычн\w* подар",
         "near": None,
-        "almaty_only": False,
+        "almaty_only": True,
     },
 ]
 
